@@ -147,6 +147,7 @@ watch(() => route.query.session, () => void loadRequestedSession())
             <li v-for="item in catalog.items" :key="item.id">
               <input v-if="item.skillKey" v-model="selectedCatalogIds" type="checkbox" :value="item.id" :aria-label="`选择 ${item.title}`" />
               <a :href="item.sourceUrl">{{ item.title }}</a>
+              <span v-if="item.roleNames?.length"> · {{ item.roleNames.join('、') }}</span>
               <a v-if="item.downloadUrl" :href="item.downloadUrl"> · 下载工具包</a>
             </li>
           </ul>

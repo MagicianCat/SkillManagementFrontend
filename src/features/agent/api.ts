@@ -135,7 +135,7 @@ export async function getAgentCatalog(runKey: string, page: number, catalogId = 
     total: number
     page: number
     pageSize: number
-    items: Array<{ id: number; title: string; sourceUrl: string; downloadUrl?: string; skillKey?: string }>
+    items: Array<{ id: number; title: string; sourceUrl: string; downloadUrl?: string; skillKey?: string; roleNames?: string[] }>
   }>(`/agent/runs/${encodeURIComponent(runKey)}/catalogs/${encodeURIComponent(catalogId)}`, { params: { page } })
   return data
 }

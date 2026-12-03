@@ -2,12 +2,13 @@ import { http } from './http'
 import type { WikiKnowledgeCategory } from '../types/skill'
 
 export interface ExternalRole { id: number; sourceSystem: string; externalRoleId: string; roleName: string; status: 'ACTIVE' | 'INACTIVE' }
-export interface ExternalResource { id: number; roleId: number; sourceSystem: string; externalResourceId: string; resourceType: 'SKILL' | 'DOCUMENT' | 'ASDM-TOOL'; name: string; description?: string; developmentStage?: string | null; subStageKey?: string | null; currentVersionId: number; externalVersion?: string; sizeBytes: number; receivedAt: string }
+export type ExternalResourceType = 'SKILL' | 'DOCUMENT' | 'ASDM-TOOL' | 'RULES' | 'CONTEXT'
+export interface ExternalResource { id: number; roleId: number; sourceSystem: string; externalResourceId: string; resourceType: ExternalResourceType; desiredGeneration: number; publishedGeneration?: number; autoPublishStatus: string; autoPublishJobId?: number; lastErrorCode?: string; lastErrorMessage?: string; name: string; description?: string; developmentStage?: string | null; subStageKey?: string | null; currentVersionId: number; externalVersion?: string; sizeBytes: number; receivedAt: string }
 export type AsdmCommandMappingStatus = 'NOT_PROVIDED' | 'PENDING' | 'SYNCED' | 'OUTDATED' | 'FAILED'
 export interface AsdmToolStatus { imported: boolean; resourceVersionId: number; assetId: number | null; wikiDocumentId: number | null; wikiActive: boolean; toolFilename: string | null; downloadUrl: string | null; importedAt: string | null; wikiVersionNo: number | null; commandMappingStatus: AsdmCommandMappingStatus; commandMappingCount: number }
 export interface AsdmToolImportResult { status: 'CREATED' | 'UPDATED' | 'UNCHANGED'; resourceVersionId: number; assetId: number; wikiDocumentId: number; wikiTitle: string; toolFilename: string; toolSizeBytes: number; downloadUrl: string; wikiUrl: string; commandMappingStatus: AsdmCommandMappingStatus; commandMappingCount: number }
 export interface AsdmCommand { id: number; toolName: string; firstCategoryCode: string; developmentStage: string; status: 'ACTIVE' | 'SUPERSEDED'; sourceKind: string; sourceSystem: string; externalResourceId: string; resourceVersionId: number; assetId: number; importedAt: string }
-export interface ExternalVersion { id: number; externalVersion?: string; fileName: string; sizeBytes: number; sha256: string; developmentStage?: string | null; subStageKey?: string | null; receivedAt: string }
+export interface ExternalVersion { id: number; resourceType: ExternalResourceType; externalVersion?: string; fileName: string; sizeBytes: number; sha256: string; developmentStage?: string | null; subStageKey?: string | null; receivedAt: string }
 export interface ExternalImport { id: number; entryPath?: string; targetType: string; targetId: number; result: string; createdAt: string }
 export interface SkillPreparation { skillKey?: string; fileCount: number; exists: boolean; skillId?: number; activeDraftVersionId?: number }
 export interface DocumentEntry { path: string; sizeBytes: number }
@@ -33,5 +34,29 @@ export async function startBulkWikiImport(roleId: number, request: { teamId: num
 export async function getExternalImportJob(id: number) { return (await http.get<ExternalImportJob>(`/external-import-jobs/${id}`)).data }
 export async function getAsdmToolStatus(versionId: number) { return (await http.get<AsdmToolStatus>(`/external-resource-versions/${versionId}/asdm-tool/status`)).data }
 export async function listAsdmCommands(versionId: number) { return (await http.get<AsdmCommand[]>(`/external-resource-versions/${versionId}/asdm-tool/commands`)).data }
-export async function importAsdmTool(versionId: number, body: { confirmUpdate: boolean; expectedWikiVersionNo: number | null }) { return (await http.post<AsdmToolImportResult>(`/external-resource-versions/${versionId}/asdm-tool:import-wiki`, body)).data }
-export async function refreshAsdmToolLink(versionId: number) { return (await http.post<AsdmToolImportResult>(`/external-resource-versions/${versionId}/asdm-tool:refresh-link`)).data }
+export async function importAsdmTool(versionId: number, body: { confirmUpdate: boolean; expectedWikiVersionNo: number | null }, roleId?: number) { return (await http.post<AsdmToolImportResult>(`/external-resource-versions/${versionId}/asdm-tool:import-wiki`, body, { params: { roleId } })).data }
+export async function refreshAsdmToolLink(versionId: number, roleId?: number) { return (await http.post<AsdmToolImportResult>(`/external-resource-versions/${versionId}/asdm-tool:refresh-link`, null, { params: { roleId } })).data }
+
+export interface ExternalAutoJob {
+  current?: boolean
+  job: { id: number; status: string; generation: number; attempt_count: number; success_count: number; failure_count: number; last_error_code?: string; last_error_message?: string }
+  items: Array<{ item_key: string; entry_path?: string; status: string; target_id?: number; target_revision?: number; indexStatus?: string; error_code?: string; error_message?: string }>
+}
+export interface RoleUpdateBatch { id: number; role_name: string; source_system: string; status: string; opened_at: string; cardId?: number; cardStatus?: string }
+export interface RoleUpdateBatchDetail {
+  batch: RoleUpdateBatch
+  items: Array<{ requestRowId: number; ordinal: number; externalResourceId?: string; name?: string; type: ExternalResourceType; previousType?: ExternalResourceType; version?: string; receiveStatus: string; publishStatus?: string; jobId?: number; errorCode?: string; errorMessage?: string }>
+  deliveries: Array<{ id: number; status: string; last_error?: string }>
+}
+export async function getExternalAutoJob(id: number) {
+  return (await http.get<ExternalAutoJob>(`/external-auto-publish-jobs/${id}`)).data
+}
+export async function retryExternalAutoJob(id: number) {
+  return (await http.post<ExternalAutoJob>(`/external-auto-publish-jobs/${id}:retry`)).data
+}
+export async function listRoleUpdateBatches(roleId?: number) {
+  return (await http.get<RoleUpdateBatch[]>('/external-role-update-batches', { params: { roleId } })).data
+}
+export async function getRoleUpdateBatch(id: number) {
+  return (await http.get<RoleUpdateBatchDetail>(`/external-role-update-batches/${id}`)).data
+}

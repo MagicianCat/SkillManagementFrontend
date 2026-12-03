@@ -38,6 +38,7 @@ let timer: ReturnType<typeof setInterval> | undefined
 const categories: Array<{ value: WikiKnowledgeCategory; label: string }> = [
   { value: 'SKILL_TOOL', label: 'Skill 与工具' },
   { value: 'PROJECT_CONTEXT', label: '项目上下文' },
+  { value: 'RULES', label: '规约' },
   { value: 'INTERNAL_KNOWLEDGE', label: '企业内部知识' },
   { value: 'FDE_WIKI', label: 'FDE 专区' },
   { value: 'OTHER', label: '其他' },

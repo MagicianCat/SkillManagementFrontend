@@ -9,7 +9,7 @@ export interface AsdmToolStatus { imported: boolean; resourceVersionId: number; 
 export interface AsdmToolImportResult { status: 'CREATED' | 'UPDATED' | 'UNCHANGED'; resourceVersionId: number; assetId: number; wikiDocumentId: number; wikiTitle: string; toolFilename: string; toolSizeBytes: number; downloadUrl: string; wikiUrl: string; commandMappingStatus: AsdmCommandMappingStatus; commandMappingCount: number }
 export interface AsdmCommand { id: number; toolName: string; firstCategoryCode: string; developmentStage: string; status: 'ACTIVE' | 'SUPERSEDED'; sourceKind: string; sourceSystem: string; externalResourceId: string; resourceVersionId: number; assetId: number; importedAt: string }
 export interface ExternalVersion { id: number; resourceType: ExternalResourceType; externalVersion?: string; fileName: string; sizeBytes: number; sha256: string; developmentStage?: string | null; subStageKey?: string | null; receivedAt: string }
-export interface ExternalImport { id: number; entryPath?: string; targetType: string; targetId: number; result: string; createdAt: string }
+export interface ExternalImport { id: number; entryPath?: string; targetType: string; targetId: number; action?: string; result: string; createdAt: string }
 export interface SkillPreparation { skillKey?: string; fileCount: number; exists: boolean; skillId?: number; activeDraftVersionId?: number }
 export interface DocumentEntry { path: string; sizeBytes: number }
 export interface Readiness { ready: boolean; pendingSkills: { id: number; name: string; externalResourceId: string; versionId: number }[]; skillIds: number[] }
@@ -23,6 +23,12 @@ export async function listExternalVersions(id: number) { return (await http.get<
 export async function listExternalImports(id: number) { return (await http.get<ExternalImport[]>(`/external-resource-versions/${id}/imports`)).data }
 export async function downloadExternalZip(id: number) { return (await http.get<Blob>(`/external-resource-versions/${id}/download`, { responseType: 'blob' })).data }
 export async function prepareExternalSkill(id: number, skillKey?: string) { return (await http.post<SkillPreparation>(`/external-resource-versions/${id}/skill:prepare`, null, { params: { skillKey } })).data }
+export async function republishExternalSkill(id: number) {
+  const { data } = await http.post<{ skillKey: string; skillId: number; draftVersionId: number }>(
+    `/external-resource-versions/${id}/skill:republish`, null, { timeout: 120_000 },
+  )
+  return data
+}
 export async function importExternalSkill(id: number, request: { skillKey: string; displayName: string; description: string; categoryId: number | null; teamId: number | null; confirmExisting: boolean; reimport: boolean }) { return (await http.post<{ skillKey: string; skillId: number; draftVersionId: number }>(`/external-resource-versions/${id}/skill:import-draft`, request)).data }
 export async function listExternalDocuments(id: number) { return (await http.get<DocumentEntry[]>(`/external-resource-versions/${id}/documents`)).data }
 export async function getExternalDocument(id: number, path: string) { return (await http.get<string>(`/external-resource-versions/${id}/documents/content`, { params: { path }, responseType: 'text' })).data }

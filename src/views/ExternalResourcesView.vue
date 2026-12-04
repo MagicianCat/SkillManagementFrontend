@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { MessagePlugin } from 'tdesign-vue-next'
 import DOMPurify from 'dompurify'
 import { renderMarkdown } from '../utils/markdown'
 import { useAuthStore } from '../stores/auth'
@@ -8,7 +9,7 @@ import {
   downloadExternalZip, getAsdmToolStatus, getExternalAutoJob, getExternalDocument, getExternalImportJob,
   getRoleUpdateBatch, listAsdmCommands, listExternalDocuments, listExternalImports,
   listExternalResources, listExternalRoles, listExternalVersions, listRoleUpdateBatches,
-  refreshAsdmToolLink, retryExternalAutoJob,
+  refreshAsdmToolLink, republishExternalSkill, retryExternalAutoJob,
   type AsdmCommand, type AsdmToolStatus, type DocumentEntry, type ExternalAutoJob, type ExternalImport,
   type ExternalImportJob, type ExternalResource, type ExternalResourceType, type ExternalRole,
   type ExternalVersion, type RoleUpdateBatch, type RoleUpdateBatchDetail,
@@ -44,8 +45,11 @@ const asdmCommands = ref<AsdmCommand[]>([])
 const asdmCommandsLoaded = ref(false)
 const versionType = computed(() => versions.value.find((item) => item.id === versionId.value)?.resourceType ?? selected.value?.resourceType)
 const isCurrentVersion = computed(() => versionId.value === selected.value?.currentVersionId)
-const canRetry = computed(() => auth.user?.roles?.includes('ADMIN') &&
-  auth.user.permissions.includes('external:resource:skill:publish:direct') &&
+const canPublishSkill = computed(() => auth.user?.roles?.includes('ADMIN') &&
+  auth.user.permissions.includes('external:resource:skill:publish:direct'))
+const canRepublishSkill = computed(() => canPublishSkill.value && versionType.value === 'SKILL' &&
+  isCurrentVersion.value && Boolean(versionId.value))
+const canRetry = computed(() => canPublishSkill.value &&
   ['FAILED','PARTIAL'].includes(job.value?.job.status ?? '') &&
   job.value?.current !== false)
 const typeLabels: Record<ExternalResourceType, string> = {
@@ -180,6 +184,23 @@ async function loadAsdmCommands() {
     asdmCommandsLoaded.value = true
   })
 }
+async function republishSkill() {
+  const id = versionId.value
+  const resource = selected.value
+  if (!canRepublishSkill.value || !id || !resource || busy.value) return
+  if (!window.confirm(`将「${resource.name}」的当前 ZIP 手动发布到全平台。若已有活动草稿或审核，将替换草稿内容并撤回审核。确认继续？`)) return
+  busy.value = true
+  try {
+    await report(async () => {
+      await republishExternalSkill(id)
+      await MessagePlugin.success('Skill 手动发布成功')
+      await loadResources()
+      if (selected.value?.id === resource.id && versionId.value === id) await selectVersion(id)
+    })
+  } finally {
+    busy.value = false
+  }
+}
 async function retry() {
   if (!canRetry.value || !job.value || busy.value) return
   const id = job.value.job.id
@@ -299,6 +320,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <div class="actions">
             <label>原始版本 <select v-model.number="versionId" @change="versionId && selectVersion(versionId)"><option v-for="entry in versions" :key="entry.id" :value="entry.id">{{ typeLabels[entry.resourceType] }} · {{ entry.externalVersion || '无版本号' }} · {{ entry.receivedAt }}</option></select></label>
             <t-button size="small" variant="outline" :disabled="!versionId" @click="download">下载原始 ZIP</t-button>
+            <t-button v-if="canRepublishSkill" size="small" theme="primary" :disabled="busy || ['PENDING', 'RUNNING', 'RETRY_WAIT'].includes(selected.autoPublishStatus)" @click="republishSkill">手动重推 Skill</t-button>
           </div>
           <template v-if="versionType === 'DOCUMENT'">
             <h3>ZIP 内 Markdown</h3>
@@ -330,7 +352,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
             </div>
           </template>
           <p v-else-if="versionType === 'RULES' || versionType === 'CONTEXT'">原始 ZIP 已保存</p>
-          <template v-if="imports.length"><h3>发布与导入记录</h3><p v-for="row in imports" :key="row.id">{{ row.createdAt }} · {{ row.targetType }} {{ row.entryPath || '' }} → {{ row.targetId }} · {{ statusText(row.result) }}</p></template>
+          <template v-if="imports.length"><h3>发布与导入记录</h3><p v-for="row in imports" :key="row.id">{{ row.createdAt }} · {{ row.targetType }} {{ row.entryPath || '' }} → {{ row.targetId }} · {{ row.action === 'MANUAL_PUBLISH' ? '手动发布成功' : statusText(row.result) }}</p></template>
         </template>
         <p v-else>选择资源查看版本和发布结果。</p>
         <div v-if="job" class="job">

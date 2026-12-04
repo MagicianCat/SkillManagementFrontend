@@ -10,7 +10,7 @@ import { citedAsdmTools } from './asdm-downloads'
 import { downloadWikiDocument, downloadWikiDocuments, getWikiDocumentMetadata } from '../../api/wiki.api'
 import { http } from '../../api/http'
 import { saveBlobResponse } from '../../utils/download'
-import type { AgentRecommendation } from './types'
+import type { AgentMessage, AgentRecommendation, AgentResourceItem } from './types'
 
 defineProps<{ compact?: boolean }>()
 const store = useAgentStore()
@@ -20,17 +20,38 @@ const stream = ref<null | { scrollTop: number; scrollHeight: number }>(null)
 const batchVisible = ref(false)
 const batchRunKey = ref<string | null>(null)
 const batchRecommendation = ref<AgentRecommendation | null>(null)
-const selectedWiki = ref<Record<string, number[]>>({})
+type WikiRow = { key: string; title: string; sourceUrl?: string; citation?: AgentWikiDocument; item?: AgentResourceItem }
+const selectedWiki = ref<Record<string, string[]>>({})
 const downloadingWiki = ref(false)
 const wikiTitles = ref<Record<number, string>>({})
 const wikiTitleRequests = new Set<number>()
 const asdmTitles = ref<Record<number, string>>({})
 const asdmTitleRequests = new Set<number>()
+const asdmKind = 'ASDM-TOOL'
+const packageGroups = [
+  { kind: asdmKind, title: 'ASDM 工具包', action: '下载工具包' },
+  { kind: 'RULES', title: '规约包', action: '下载规约包' },
+  { kind: 'CONTEXT', title: '上下文包', action: '下载上下文包' },
+] as const
+const catalogNames: Record<string, string> = {
+  SKILL: 'Skill', DOCUMENT: 'Wiki', 'ASDM-TOOL': 'ASDM 工具包', RULES: '规约包', CONTEXT: '上下文包',
+}
+const deliveryByMessage = computed(() => new Map(store.visibleMessages
+  .filter(message => message.resourceDelivery?.items.length)
+  .map(message => {
+    const items = message.resourceDelivery?.items ?? []
+    return [message.sequence, {
+      wiki: items.filter(item => item.type === 'DOCUMENT'),
+      packages: packageGroups.map(group => ({ ...group, items: items.filter(item => item.type === group.kind) }))
+        .filter(group => group.items.length),
+    }]
+  })))
 const wikiByMessage = computed(() => new Map(store.visibleMessages
-  .filter(message => message.role === 'ASSISTANT' && message.status !== 'STREAMING' && message.content)
+  .filter(message => message.role === 'ASSISTANT' && message.status !== 'STREAMING' && message.content && !deliveryByMessage.value.get(message.sequence)?.wiki.length)
   .map(message => [message.sequence, citedWikiDocuments(message.content)])))
 const asdmByMessage = computed(() => new Map(store.visibleMessages
-  .filter(message => message.role === 'ASSISTANT' && message.status !== 'STREAMING' && message.content)
+  .filter(message => message.role === 'ASSISTANT' && message.status !== 'STREAMING' && message.content
+    && !deliveryByMessage.value.get(message.sequence)?.packages.some(group => group.kind === asdmKind))
   .map(message => [message.sequence, citedAsdmTools(message.content)])))
 watch(asdmByMessage, groups => {
   for (const tools of groups.values()) for (const tool of tools) {
@@ -88,15 +109,26 @@ function stopElapsedTimer() {
 async function submit() { const value = input.value; if (!value.trim() || store.busy) return; input.value = ''; await store.send(value) }
 function openSkill(item: { skillKey: string; platform?: string | null; osType?: string | null }) { const platform = item.platform || store.platform; const osType = item.osType || store.osType; void router.push({ name: 'skill-detail', params: { skillKey: item.skillKey }, query: { ...(platform ? { platform } : {}), ...(osType ? { osType } : {}) } }); store.floatingOpen = false }
 function openBatch(runKey: string | null | undefined, recommendation: AgentRecommendation | null | undefined) { if (!runKey || !recommendation?.items.length) return; batchRunKey.value = runKey; batchRecommendation.value = recommendation; batchVisible.value = true }
-function wikiDocuments(sequence: number) { return wikiByMessage.value.get(sequence) ?? [] }
+function wikiDocuments(sequence: number): WikiRow[] {
+  const delivered = deliveryByMessage.value.get(sequence)?.wiki
+  if (delivered?.length) {
+    return delivered.map(item => ({ key: item.itemId, title: item.title, sourceUrl: item.sourceUrl, item }))
+  }
+  return (wikiByMessage.value.get(sequence) ?? []).map(citation => ({
+    key: String(citation.id), title: wikiTitle(citation), sourceUrl: citation.sourceUrl, citation,
+  }))
+}
+function recommendation(message: AgentMessage) {
+  return message.recommendation ?? (message.status === 'STREAMING' ? store.streamingRecommendation : null)
+}
 function asdmTools(sequence: number) { return asdmByMessage.value.get(sequence) ?? [] }
 function asdmTitle(tool: { assetId: number; title: string }) { return asdmTitles.value[tool.assetId] || (/^https?:\/\//i.test(tool.title) ? '正在读取工具包名称…' : tool.title) }
 function wikiTitle(wiki: AgentWikiDocument) { return wikiTitles.value[wiki.id] || (wiki.title.startsWith('Wiki 文档 #') ? '正在读取文档名称…' : wiki.title) }
 function wikiKey(sequence: number) { return `${store.current?.session.sessionKey ?? 'unknown'}:${sequence}` }
-function selectedWikiIds(sequence: number, documents: AgentWikiDocument[]) { return selectedWiki.value[wikiKey(sequence)] ?? documents.map(document => document.id) }
-function selectAllWiki(sequence: number, documents: AgentWikiDocument[]) { selectedWiki.value[wikiKey(sequence)] = documents.map(document => document.id) }
-function toggleWiki(sequence: number, documents: AgentWikiDocument[], id: number) {
-  const selected = new Set(selectedWikiIds(sequence, documents))
+function selectedWikiIds(sequence: number) { return selectedWiki.value[wikiKey(sequence)] ?? wikiDocuments(sequence).map(document => document.key) }
+function selectAllWiki(sequence: number) { selectedWiki.value[wikiKey(sequence)] = wikiDocuments(sequence).map(document => document.key) }
+function toggleWiki(sequence: number, id: string) {
+  const selected = new Set(selectedWikiIds(sequence))
   if (selected.has(id)) selected.delete(id)
   else selected.add(id)
   selectedWiki.value[wikiKey(sequence)] = [...selected]
@@ -108,15 +140,44 @@ async function downloadOneWiki(id: number) {
   catch { await MessagePlugin.error('文档下载失败，请确认仍有访问权限') }
   finally { downloadingWiki.value = false }
 }
-async function downloadSelectedWiki(sequence: number, documents: AgentWikiDocument[]) {
-  const ids = selectedWikiIds(sequence, documents)
-  if (!ids.length || downloadingWiki.value) return
+async function downloadSelectedWiki(message: AgentMessage) {
+  const ids = new Set(selectedWikiIds(message.sequence))
+  const rows = wikiDocuments(message.sequence).filter(document => ids.has(document.key))
+  if (!rows.length || downloadingWiki.value) return
   downloadingWiki.value = true
-  try { saveBlobResponse(await downloadWikiDocuments(ids), 'wiki-documents.zip') }
+  try {
+    if (rows[0]?.item && message.runKey) {
+      const itemIds = rows.map(row => row.key)
+      const file = await http.post<Blob>(`/agent/runs/${message.runKey}/wiki-downloads`, { itemIds }, { responseType: 'blob' })
+      saveBlobResponse(file, 'wiki-documents.zip')
+    } else {
+      saveBlobResponse(await downloadWikiDocuments(rows.map(row => Number(row.key))), 'wiki-documents.zip')
+    }
+  }
   catch { await MessagePlugin.error('批量下载失败，请确认所选文档仍可访问') }
   finally { downloadingWiki.value = false }
 }
 const downloadingAsdm = ref(false)
+const downloadingPackage = ref<string | null>(null)
+async function downloadDelivered(item: AgentResourceItem) {
+  const isWiki = item.type === 'DOCUMENT'
+  if (isWiki ? downloadingWiki.value : downloadingPackage.value) return
+  if (isWiki) downloadingWiki.value = true
+  else downloadingPackage.value = item.itemId
+  try {
+    const file = await http.get<Blob>(item.downloadUrl.replace(/^\/api\/v1(?=\/)/, ''), { responseType: 'blob', timeout: 120_000 })
+    saveBlobResponse(file, item.title + (isWiki ? '.md' : '.zip'))
+  } catch {
+    await MessagePlugin.error('下载失败，请确认资源仍可访问')
+  } finally {
+    if (isWiki) downloadingWiki.value = false
+    else downloadingPackage.value = null
+  }
+}
+function downloadWikiRow(row: WikiRow) {
+  if (row.item) return downloadDelivered(row.item)
+  if (row.citation) return downloadOneWiki(row.citation.id)
+}
 async function downloadAsdmTool(assetId: number) {
   if (downloadingAsdm.value) return
   downloadingAsdm.value = true
@@ -170,10 +231,10 @@ onUnmounted(() => { stopThinkingRotation(); stopElapsedTimer() })
       <template v-for="message in store.visibleMessages" :key="`${message.sequence}-${message.status}`">
         <div class="agent-message" :class="`is-${message.role.toLowerCase()}`"><span v-if="message.role === 'ASSISTANT'" class="agent-avatar">AI</span><div v-if="message.role === 'ASSISTANT' && message.content" class="agent-message__bubble markdown-body" v-html="renderAgentMarkdown(message.content)" @click="handleAnswerClick"></div><div v-else-if="message.role === 'USER'" class="agent-message__bubble">{{ message.content }}</div></div>
         <section v-if="message.role === 'ASSISTANT' && wikiDocuments(message.sequence).length" class="agent-wiki-downloads" aria-label="引用的 Wiki 文档">
-          <div class="agent-wiki-downloads__heading"><strong>引用的 Wiki 文档</strong><div><t-button size="small" variant="text" @click="selectAllWiki(message.sequence, wikiDocuments(message.sequence))">全选</t-button><t-button size="small" variant="outline" :disabled="!selectedWikiIds(message.sequence, wikiDocuments(message.sequence)).length || downloadingWiki" :loading="downloadingWiki" @click="downloadSelectedWiki(message.sequence, wikiDocuments(message.sequence))">一键下载（{{ selectedWikiIds(message.sequence, wikiDocuments(message.sequence)).length }}）</t-button></div></div>
-          <div v-for="wiki in wikiDocuments(message.sequence)" :key="wiki.id" class="agent-wiki-downloads__item">
-            <label><input type="checkbox" :checked="selectedWikiIds(message.sequence, wikiDocuments(message.sequence)).includes(wiki.id)" @change="toggleWiki(message.sequence, wikiDocuments(message.sequence), wiki.id)"><span>{{ wikiTitle(wiki) }}</span></label>
-            <div><a :href="wiki.sourceUrl" target="_blank" rel="noopener noreferrer">查看原文</a><button type="button" :disabled="downloadingWiki" @click="downloadOneWiki(wiki.id)">下载</button></div>
+          <div class="agent-wiki-downloads__heading"><strong>引用的 Wiki 文档</strong><div><t-button size="small" variant="text" @click="selectAllWiki(message.sequence)">全选</t-button><t-button size="small" variant="outline" :disabled="!selectedWikiIds(message.sequence).length || downloadingWiki" :loading="downloadingWiki" @click="downloadSelectedWiki(message)">一键下载（{{ selectedWikiIds(message.sequence).length }}）</t-button></div></div>
+          <div v-for="wiki in wikiDocuments(message.sequence)" :key="wiki.key" class="agent-wiki-downloads__item">
+            <label><input type="checkbox" :checked="selectedWikiIds(message.sequence).includes(wiki.key)" @change="toggleWiki(message.sequence, wiki.key)"><span>{{ wiki.title }}</span></label>
+            <div><a v-if="wiki.sourceUrl" :href="wiki.sourceUrl" target="_blank" rel="noopener noreferrer">查看原文</a><button type="button" :disabled="downloadingWiki" @click="downloadWikiRow(wiki)">下载</button></div>
           </div>
         </section>
         <section v-if="message.role === 'ASSISTANT' && asdmTools(message.sequence).length" class="agent-wiki-downloads" aria-label="ASDM 工具包下载">
@@ -183,11 +244,21 @@ onUnmounted(() => { stopThinkingRotation(); stopElapsedTimer() })
             <t-button size="small" theme="primary" :disabled="downloadingAsdm || asdmTitles[tool.assetId] === '工具包已不可访问'" :loading="downloadingAsdm" @click="downloadAsdmTool(tool.assetId)">下载工具包</t-button>
           </div>
         </section>
-        <section v-if="message.role === 'ASSISTANT' && (message.recommendation || (message.status === 'STREAMING' && store.streamingRecommendation))" class="agent-recommendations" aria-label="本轮 Skill 推荐">
-          <div class="recommendation-heading"><strong>本轮推荐 Skill</strong><t-button size="small" variant="outline" @click="openBatch(message.runKey, message.recommendation || store.streamingRecommendation)">批量下载</t-button></div>
-          <p>{{ message.recommendation?.summary || store.streamingRecommendation?.summary }}</p>
-          <article v-for="item in message.recommendation?.items || store.streamingRecommendation?.items || []" :key="item.skillKey" class="recommendation-card"><div><strong>{{ item.displayName || item.skillKey }}</strong><span>{{ ({ REQUIRED: '必选', RECOMMENDED: '推荐', OPTIONAL: '可选' } as Record<string, string>)[item.priority || ''] || '推荐' }}</span></div><p>{{ item.description || item.reason }}</p><small v-if="item.version">版本 {{ item.version }}</small><t-button size="small" theme="primary" @click="openSkill(item)">查看详情</t-button></article>
+        <section v-for="group in deliveryByMessage.get(message.sequence)?.packages" :key="group.kind" class="agent-wiki-downloads" :aria-label="group.title">
+          <div class="agent-wiki-downloads__heading"><strong>{{ group.title }}</strong></div>
+          <div v-for="item in group.items" :key="item.itemId" class="agent-wiki-downloads__item">
+            <span>{{ item.title }}</span>
+            <t-button size="small" theme="primary" :disabled="!!downloadingPackage" :loading="downloadingPackage === item.itemId" @click="downloadDelivered(item)">{{ group.action }}</t-button>
+          </div>
         </section>
+        <section v-if="message.role === 'ASSISTANT' && recommendation(message)" class="agent-recommendations" aria-label="本轮 Skill 推荐">
+          <div class="recommendation-heading"><strong>本轮推荐 Skill</strong><t-button size="small" variant="outline" @click="openBatch(message.runKey, recommendation(message))">批量下载</t-button></div>
+          <p v-if="recommendation(message)?.summary">{{ recommendation(message)?.summary }}</p>
+          <article v-for="item in recommendation(message)?.items" :key="item.skillKey" class="recommendation-card"><div><strong>{{ item.displayName || item.skillKey }}</strong><span>{{ ({ REQUIRED: '必选', RECOMMENDED: '推荐', OPTIONAL: '可选' } as Record<string, string>)[item.priority || ''] || '推荐' }}</span></div><p v-if="item.description || item.reason">{{ item.description || item.reason }}</p><small v-if="item.version">版本 {{ item.version }}</small><t-button size="small" theme="primary" @click="openSkill(item)">查看详情</t-button></article>
+        </section>
+        <div v-if="message.resourceDelivery?.catalogs?.length" class="agent-recommendations">
+          <a v-for="catalog in message.resourceDelivery.catalogs" :key="catalog.id" :href="catalog.url">查看 {{ catalogNames[catalog.type] || catalog.type }}目录</a>
+        </div>
       </template>
       <div v-if="showThinking" class="agent-message is-assistant agent-thinking" role="status" aria-live="polite" aria-atomic="true">
         <span class="agent-avatar">AI</span>

@@ -245,7 +245,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   <main class="external-page">
     <header>
       <h1>外部资源接入</h1>
-      <div class="actions"><button @click="toggleBatches">{{ showBatches ? '收起更新批次' : '查看更新批次' }}</button><button @click="load(); syncQuery()">刷新</button></div>
+      <div class="actions"><t-button size="small" variant="outline" @click="toggleBatches">{{ showBatches ? '收起更新批次' : '查看更新批次' }}</t-button><t-button size="small" variant="outline" @click="load(); syncQuery()">刷新</t-button></div>
     </header>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <section v-if="showBatches" class="panel">
@@ -260,7 +260,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
         <strong>{{ item.name || item.externalResourceId || '资源' }}</strong>
         <span>{{ item.previousType && item.previousType !== item.type ? typeLabels[item.previousType] + ' → ' : '' }}{{ typeLabels[item.type] || item.type }} · {{ statusText(item.receiveStatus) }} {{ statusText(item.publishStatus) }} {{ item.version || '' }}</span>
         <small v-if="item.errorMessage">{{ item.errorMessage }}</small>
-        <button v-if="item.jobId" @click="openJob(item.jobId)">查看发布任务</button>
+        <t-button size="small" variant="outline" v-if="item.jobId" @click="openJob(item.jobId)">查看发布任务</t-button>
       </div>
       <details v-if="batch.deliveries.length">
         <summary>飞书投递（{{ batch.deliveries.length }}）</summary>
@@ -273,36 +273,36 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <p v-for="item in legacyJob.items" :key="item.resourceId + ':' + item.entryPath">{{ item.entryPath || item.resourceId }} · {{ statusText(item.status) }} {{ item.errorMessage }}</p>
     </section>
     <div class="layout">
-      <aside class="panel">
+      <aside class="panel role-panel">
         <h2>来源与角色</h2>
-        <button v-for="role in roles" :key="role.id" class="row" :class="{ active: roleId === role.id }" @click="roleId = role.id">
+        <button v-for="role in roles" :key="role.id" type="button" class="row" :aria-pressed="roleId === role.id" :class="{ active: roleId === role.id }" @click="roleId = role.id">
           <small>{{ role.sourceSystem }}</small>
           <span class="role-heading"><strong>{{ role.roleName }}</strong><span class="role-status" :class="role.status === 'ACTIVE' ? 'role-status--active' : 'role-status--inactive'">{{ role.status === 'ACTIVE' ? '启用 · ACTIVE' : '停用 · INACTIVE' }}</span></span>
           <small>{{ role.externalRoleId }}</small>
         </button>
         <p v-if="!roles.length">暂无外部角色</p>
       </aside>
-      <section class="panel">
+      <section class="panel resource-panel">
         <h2>资源</h2>
-        <div class="actions"><input v-model="keyword" placeholder="搜索名称或外部 ID" @keyup.enter="search"><select v-model="type" aria-label="资源类型"><option value="">全部类型</option><option v-for="(label, key) in typeLabels" :key="key" :value="key">{{ label }}</option></select><button @click="search">搜索</button></div>
-        <button v-for="item in resources" :key="item.id" class="row" :class="{ active: selected?.id === item.id }" @click="selectResource(item)">
-          <span class="resource-heading"><strong>{{ item.name }}</strong><small>{{ typeLabels[item.resourceType] }}</small></span>
+        <div class="actions"><t-input v-model="keyword" class="search-input" size="small" aria-label="搜索名称或外部 ID" placeholder="搜索名称或外部 ID" @enter="search" /><select v-model="type" aria-label="资源类型"><option value="">全部类型</option><option v-for="(label, key) in typeLabels" :key="key" :value="key">{{ label }}</option></select><t-button size="small" theme="primary" @click="search">搜索</t-button></div>
+        <button v-for="item in resources" :key="item.id" type="button" class="row" :aria-pressed="selected?.id === item.id" :class="{ active: selected?.id === item.id }" @click="selectResource(item)">
+          <span class="resource-heading"><strong>{{ item.name }}</strong><t-tag size="small" variant="light">{{ typeLabels[item.resourceType] }}</t-tag></span>
           <small>版本 {{ item.externalVersion || '未标记' }} · {{ statusText(item.autoPublishStatus) }}</small>
         </button>
         <p v-if="!resources.length">当前角色暂无资源</p>
-        <div class="actions"><button :disabled="page === 0" @click="movePage(-1)">上一页</button><span>第 {{ page + 1 }} 页</span><button :disabled="resources.length < 50" @click="movePage(1)">下一页</button></div>
+        <div class="actions"><t-button size="small" variant="outline" :disabled="page === 0" @click="movePage(-1)">上一页</t-button><span>第 {{ page + 1 }} 页</span><t-button size="small" variant="outline" :disabled="resources.length < 50" @click="movePage(1)">下一页</t-button></div>
       </section>
-      <section class="panel">
+      <section class="panel detail-panel">
         <template v-if="selected">
           <h2>{{ selected.name }}</h2>
           <p v-if="selected.description">{{ selected.description }}</p>
           <div class="actions">
             <label>原始版本 <select v-model.number="versionId" @change="versionId && selectVersion(versionId)"><option v-for="entry in versions" :key="entry.id" :value="entry.id">{{ typeLabels[entry.resourceType] }} · {{ entry.externalVersion || '无版本号' }} · {{ entry.receivedAt }}</option></select></label>
-            <button :disabled="!versionId" @click="download">下载原始 ZIP</button>
+            <t-button size="small" variant="outline" :disabled="!versionId" @click="download">下载原始 ZIP</t-button>
           </div>
           <template v-if="versionType === 'DOCUMENT'">
             <h3>ZIP 内 Markdown</h3>
-            <button @click="openDocuments">查看文档</button>
+            <t-button size="small" variant="outline" @click="openDocuments">查看文档</t-button>
             <button v-for="entry in entries" :key="entry.path" class="row" @click="showDocument(entry.path)">{{ entry.path }}</button>
             <div v-if="previewPath">
               <h4>{{ previewPath }}</h4>
@@ -321,9 +321,9 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
             <div v-if="asdmStatus?.imported && asdmStatus.wikiActive" class="actions">
               <RouterLink v-if="asdmStatus.wikiDocumentId" :to="{ name: 'wiki', query: { documentId: asdmStatus.wikiDocumentId } }">查看平台 Wiki</RouterLink>
               <RouterLink v-if="asdmStatus.assetId" :to="{ name: 'asdm-tool-download', params: { assetId: asdmStatus.assetId } }">下载 ASDM 工具包</RouterLink>
-              <button v-if="isCurrentVersion" :disabled="busy" @click="refreshAsdmLink">重建下载链接</button>
+              <t-button size="small" variant="outline" v-if="isCurrentVersion" :disabled="busy" @click="refreshAsdmLink">重建下载链接</t-button>
             </div>
-            <button v-if="asdmStatus?.imported" :disabled="busy" @click="loadAsdmCommands">{{ asdmCommandsLoaded ? '刷新工具集分类' : '查看工具集分类' }}</button>
+            <t-button size="small" variant="outline" v-if="asdmStatus?.imported" :disabled="busy" @click="loadAsdmCommands">{{ asdmCommandsLoaded ? '刷新工具集分类' : '查看工具集分类' }}</t-button>
             <div v-if="asdmCommandsLoaded" class="command-list">
               <p v-if="!asdmCommands.length">该工具包当前没有工具集分类映射。</p>
               <p v-for="item in asdmCommands" :key="item.id">工具集 {{ item.toolName }} → {{ item.firstCategoryCode }} · {{ item.developmentStage }} · {{ item.status === 'ACTIVE' ? '生效' : '已替代' }}</p>
@@ -337,7 +337,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <h3>发布任务 #{{ job.job.id }}</h3>
           <p>{{ statusText(job.job.status) }} · 成功 {{ job.job.success_count }} · 失败 {{ job.job.failure_count }}</p>
           <p v-if="job.job.last_error_message">{{ job.job.last_error_message }}</p>
-          <button v-if="canRetry" :disabled="busy" @click="retry">重试失败项</button>
+          <t-button size="small" theme="primary" v-if="canRetry" :disabled="busy" @click="retry">重试失败项</t-button>
           <div v-for="item in job.items" :key="item.item_key" class="result-row">
             <strong>{{ item.entry_path || 'Skill' }}</strong>
             <span>{{ statusText(item.status) }} <RouterLink v-if="item.entry_path && item.target_id" :to="{ name: 'wiki', query: { documentId: item.target_id } }">查看 Wiki</RouterLink></span>
@@ -351,18 +351,89 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 </template>
 
 <style scoped>
-.external-page{display:flex;flex-direction:column;gap:16px;padding:20px}
-header,.actions,.role-heading,.resource-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-header,.role-heading,.resource-heading{justify-content:space-between}
-h1,h2,h3{margin:0}h2{margin-bottom:12px;font-size:var(--font-title)}h3{margin-top:16px}
-.layout{display:grid;grid-template-columns:minmax(180px,1fr) minmax(250px,1.45fr) minmax(290px,2fr);gap:14px;align-items:start}
-.panel{padding:14px;border:1px solid var(--border-1);border-radius:var(--radius-md);background:var(--surface-1);min-width:0}
-.row,.result-row{display:flex;flex-direction:column;align-items:stretch;gap:5px;width:100%;text-align:left;margin:8px 0;overflow-wrap:anywhere}
-.result-row{border-top:1px solid var(--border-1);padding-top:8px}
-.result-row button{align-self:start}
-.row.active{border-color:currentColor}
-.role-status{font-size:12px}.role-status--active{color:#168347}.role-status--inactive{color:#a34639}
-.alert{color:var(--error,#b3261e)}small,pre{overflow-wrap:anywhere}pre{white-space:pre-wrap}
-.command-list{max-height:260px;overflow:auto}.job{border-top:1px solid var(--border-1);margin-top:16px}
-@media(max-width:980px){.layout{grid-template-columns:1fr}}
+.external-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+  color: var(--text-1);
+}
+header, .actions, .role-heading, .resource-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+header, .role-heading, .resource-heading { justify-content: space-between; }
+h1, h2, h3 { margin: 0; }
+h1 { font-size: var(--font-display, 24px); }
+h2 { margin-bottom: 14px; font-size: var(--font-title, 16px); }
+h3 { margin: 20px 0 10px; font-size: var(--font-title, 16px); }
+p { margin: 10px 0; }
+.layout {
+  display: grid;
+  grid-template-columns: minmax(180px, .85fr) minmax(260px, 1.2fr) minmax(300px, 1.65fr);
+  gap: 16px;
+  align-items: start;
+}
+.panel {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+.role-panel { max-height: 72vh; overflow: auto; }
+.row, .result-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.row {
+  appearance: none;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-sm, 6px);
+  color: inherit;
+  background: var(--surface-1);
+  font: inherit;
+  cursor: pointer;
+}
+.row:hover, .row.active {
+  border-color: var(--accent-400);
+  background: color-mix(in srgb, var(--accent-400) 8%, var(--surface-1));
+}
+.row.active strong, a { color: var(--accent-400); }
+.row:focus-visible, select:focus-visible { outline: 2px solid var(--accent-400); outline-offset: 2px; }
+.search-input { flex: 1 1 150px; min-width: 0; }
+.actions label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+select {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-1);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+small { color: var(--text-2); }
+.result-row { padding: 10px 0; border-top: 1px solid var(--border-1); }
+.result-row :deep(.t-button) { align-self: start; }
+.role-status { font-size: 12px; }
+.role-status--active { color: var(--td-success-color); }
+.role-status--inactive, .alert { color: var(--td-error-color); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-list { max-height: 260px; overflow: auto; }
+.job { margin-top: 16px; border-top: 1px solid var(--border-1); }
+@media (max-width: 980px) {
+  .layout { grid-template-columns: 1fr; }
+  .role-panel { max-height: 40vh; }
+}
 </style>

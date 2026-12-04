@@ -22,7 +22,22 @@ export interface AgentSessionSummary {
   lastMessageAt: string | null
 }
 
+export interface AgentResourceItem {
+  itemId: string
+  type: 'SKILL' | 'DOCUMENT' | 'ASDM-TOOL' | 'RULES' | 'CONTEXT'
+  title: string
+  purpose: 'RESOURCE' | 'REFERENCE'
+  downloadUrl: string
+  sourceUrl?: string
+}
+
+export interface AgentResourceDelivery {
+  catalogs?: Array<{ id: string; type: string; url: string }>
+  items: AgentResourceItem[]
+}
+
 export interface AgentMessage {
+  resourceDelivery?: AgentResourceDelivery | null
   sequence: number
   role: 'USER' | 'ASSISTANT'
   content: string

@@ -3,7 +3,7 @@ import type { WikiKnowledgeCategory } from '../types/skill'
 
 export interface ExternalRole { id: number; sourceSystem: string; externalRoleId: string; roleName: string; status: 'ACTIVE' | 'INACTIVE' }
 export type ExternalResourceType = 'SKILL' | 'DOCUMENT' | 'ASDM-TOOL' | 'RULES' | 'CONTEXT'
-export interface ExternalResource { id: number; roleId: number; sourceSystem: string; externalResourceId: string; resourceType: ExternalResourceType; desiredGeneration: number; publishedGeneration?: number; autoPublishStatus: string; autoPublishJobId?: number; lastErrorCode?: string; lastErrorMessage?: string; name: string; description?: string; developmentStage?: string | null; subStageKey?: string | null; currentVersionId: number; externalVersion?: string; sizeBytes: number; receivedAt: string }
+export interface ExternalResource { associationStatus?: string; availabilityStatus?: string; lastSeenAt?: string; inactiveAt?: string; id: number; roleId: number; sourceSystem: string; externalResourceId: string; resourceType: ExternalResourceType; desiredGeneration: number; publishedGeneration?: number; autoPublishStatus: string; autoPublishJobId?: number; lastErrorCode?: string; lastErrorMessage?: string; name: string; description?: string; developmentStage?: string | null; subStageKey?: string | null; currentVersionId: number; externalVersion?: string; sizeBytes: number; receivedAt: string }
 export type AsdmCommandMappingStatus = 'NOT_PROVIDED' | 'PENDING' | 'SYNCED' | 'OUTDATED' | 'FAILED'
 export interface AsdmToolStatus { imported: boolean; resourceVersionId: number; assetId: number | null; wikiDocumentId: number | null; wikiActive: boolean; toolFilename: string | null; downloadUrl: string | null; importedAt: string | null; wikiVersionNo: number | null; commandMappingStatus: AsdmCommandMappingStatus; commandMappingCount: number }
 export interface AsdmToolImportResult { status: 'CREATED' | 'UPDATED' | 'UNCHANGED'; resourceVersionId: number; assetId: number; wikiDocumentId: number; wikiTitle: string; toolFilename: string; toolSizeBytes: number; downloadUrl: string; wikiUrl: string; commandMappingStatus: AsdmCommandMappingStatus; commandMappingCount: number }
@@ -18,7 +18,7 @@ export interface ExternalWikiParentPage { items: ExternalWikiParentOption[]; pag
 export interface ExternalImportJob { job: { id: number; roleId: number; kind: 'SKILL' | 'DOCUMENT' | 'ASDM_TOOL'; publicationMode: 'REVIEW' | 'DIRECT_PLATFORM'; status: string; knowledgeCategory: WikiKnowledgeCategory | null; totalCount: number; successCount: number; failureCount: number; errorMessage?: string | null }; items: Array<{ resourceId: number; versionId: number; entryPath?: string | null; status: string; targetId?: number | null; errorCode?: string | null; errorMessage?: string | null }> }
 
 export async function listExternalRoles() { return (await http.get<ExternalRole[]>('/external-resources/roles')).data }
-export async function listExternalResources(roleId?: number, type?: string, keyword?: string, page = 0, size = 50) { return (await http.get<ExternalResource[]>('/external-resources', { params: { roleId, type, keyword, page, size } })).data }
+export async function listExternalResources(roleId?: number, type?: string, keyword?: string, page = 0, size = 50, associationStatus?: string, availabilityStatus?: string) { return (await http.get<ExternalResource[]>('/external-resources', { params: { roleId, type, keyword, page, size, associationStatus, availabilityStatus } })).data }
 export async function listExternalVersions(id: number) { return (await http.get<ExternalVersion[]>(`/external-resources/${id}/versions`)).data }
 export async function listExternalImports(id: number) { return (await http.get<ExternalImport[]>(`/external-resource-versions/${id}/imports`)).data }
 export async function downloadExternalZip(id: number) { return (await http.get<Blob>(`/external-resource-versions/${id}/download`, { responseType: 'blob' })).data }
@@ -65,4 +65,41 @@ export async function listRoleUpdateBatches(roleId?: number) {
 }
 export async function getRoleUpdateBatch(id: number) {
   return (await http.get<RoleUpdateBatchDetail>(`/external-role-update-batches/${id}`)).data
+}
+
+
+export interface ExternalResourceSnapshot {
+  id: number
+  generation: number
+  status: string
+  request_id: string
+  started_at: string
+  expected_count: number
+  success_count: number
+  failure_count: number
+  added_count: number
+  reactivated_count: number
+  inactivated_count: number
+}
+
+export interface ExternalSnapshotItem {
+  ordinal: number
+  external_resource_id?: string
+  receive_status: string
+  error_message?: string
+}
+
+export async function listExternalSnapshots(roleId: number) {
+  return (await http.get<ExternalResourceSnapshot[]>('/external-role-resource-snapshots', { params: { roleId } })).data
+}
+
+export async function getExternalSnapshot(id: number) {
+  return (await http.get<{ snapshot: ExternalResourceSnapshot; items: ExternalSnapshotItem[] }>(
+    `/external-role-resource-snapshots/${id}`,
+  )).data
+}
+
+
+export async function reconcileExternalResource(id: number, republishDocument = false) {
+  await http.post(`/external-resources/${id}:reconcile`, null, { params: { republishDocument } })
 }

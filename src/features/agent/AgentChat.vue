@@ -5,7 +5,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useAgentStore } from './store'
 import AgentBatchDownloadDialog from './AgentBatchDownloadDialog.vue'
 import { renderAgentMarkdown } from './markdown'
-import { citedWikiDocuments, isPlatformWikiDownload, type AgentWikiDocument } from './wiki-downloads'
+import { citedWikiDocuments, isPlatformWikiDownload, platformWikiDocumentId, type AgentWikiDocument } from './wiki-downloads'
 import { citedAsdmTools } from './asdm-downloads'
 import { downloadWikiDocument, downloadWikiDocuments, getWikiDocumentMetadata } from '../../api/wiki.api'
 import { http } from '../../api/http'
@@ -107,7 +107,17 @@ function stopElapsedTimer() {
 }
 
 async function submit() { const value = input.value; if (!value.trim() || store.busy) return; input.value = ''; await store.send(value) }
-function openSkill(item: { skillKey: string; platform?: string | null; osType?: string | null }) { const platform = item.platform || store.platform; const osType = item.osType || store.osType; void router.push({ name: 'skill-detail', params: { skillKey: item.skillKey }, query: { ...(platform ? { platform } : {}), ...(osType ? { osType } : {}) } }); store.floatingOpen = false }
+async function openSkill(item: { skillKey: string; platform?: string | null; osType?: string | null; resourceAccessPath?: string }) {
+  if (item.resourceAccessPath) {
+    try { await http.get(item.resourceAccessPath) }
+    catch { await MessagePlugin.error('该角色资源已下架或版本已更新，请重新查询'); return }
+  }
+  const platform = item.platform || store.platform
+  const osType = item.osType || store.osType
+  await router.push({ name: 'skill-detail', params: { skillKey: item.skillKey },
+    query: { ...(platform ? { platform } : {}), ...(osType ? { osType } : {}) } })
+  store.floatingOpen = false
+}
 function openBatch(runKey: string | null | undefined, recommendation: AgentRecommendation | null | undefined) { if (!runKey || !recommendation?.items.length) return; batchRunKey.value = runKey; batchRecommendation.value = recommendation; batchVisible.value = true }
 function wikiDocuments(sequence: number): WikiRow[] {
   const delivered = deliveryByMessage.value.get(sequence)?.wiki
@@ -188,25 +198,56 @@ async function downloadAsdmTool(assetId: number) {
   } catch { await MessagePlugin.error('工具包下载失败，请确认仍有访问权限') }
   finally { downloadingAsdm.value = false }
 }
-function handleAnswerClick(event: MouseEvent) {
-  const target = event.target
-  if (!(target instanceof Element)) return
-  const link = target.closest('a[href]')
-  if (link) {
-    try {
-      const url = new URL(link.getAttribute('href') ?? '', window.location.href)
-      const match = url.origin === window.location.origin && /^\/asdm-tools\/download\/([1-9]\d*)\/?$/.exec(url.pathname)
-      if (match) {
-        event.preventDefault()
-        void downloadAsdmTool(Number(match[1]))
-        return
-      }
-    } catch { /* Ignore malformed links. */ }
+async function openResourceOrigin(item: AgentResourceItem, runKey: string, href: string) {
+  try {
+    await http.get(`/agent/runs/${runKey}/resource-access/${item.itemId}`)
+    window.location.assign(href)
+  } catch {
+    await MessagePlugin.error('该角色资源已下架或版本已更新，请重新查询')
   }
-  const id = link ? isPlatformWikiDownload(link.getAttribute('href') ?? '') : null
-  if (id === null) return
+}
+function handleAnswerClick(event: MouseEvent, message: AgentMessage) {
+  const target = event.target
+  const link = target instanceof Element ? target.closest('a[href]') : null
+  if (!link) return
+  const href = link.getAttribute('href') ?? ''
+  let url: URL
+  try { url = new URL(href, window.location.href) }
+  catch { return }
+  if (url.origin !== window.location.origin) return
+  const items = message.resourceDelivery?.items ?? []
+  const asdm = /^\/asdm-tools\/download\/([1-9]\d*)\/?$/.exec(url.pathname)
+  if (asdm) {
+    event.preventDefault()
+    const assetId = Number(asdm[1])
+    const item = items.find(item => item.type === 'ASDM-TOOL' && item.assetId === assetId)
+    if (item) void downloadDelivered(item)
+    else void downloadAsdmTool(assetId)
+    return
+  }
+  const skill = recommendation(message)?.items.find(item =>
+    item.resourceAccessPath && url.pathname === `/skills/${item.skillKey}`)
+  if (skill) {
+    event.preventDefault()
+    void openSkill(skill)
+    return
+  }
+  const wikiId = platformWikiDocumentId(href)
+  if (wikiId === null) return
+  const item = items.find(item => item.type === 'DOCUMENT' && item.sourceUrl && platformWikiDocumentId(item.sourceUrl) === wikiId)
+  if (isPlatformWikiDownload(href) !== null) {
+    event.preventDefault()
+    if (item) void downloadDelivered(item)
+    else void downloadOneWiki(wikiId)
+  } else if (item && message.runKey) {
+    event.preventDefault()
+    void openResourceOrigin(item, message.runKey, href)
+  }
+}
+function openWikiRow(event: MouseEvent, wiki: WikiRow, message: AgentMessage) {
+  if (!wiki.item || !message.runKey || !wiki.sourceUrl) return
   event.preventDefault()
-  void downloadOneWiki(id)
+  void openResourceOrigin(wiki.item, message.runKey, wiki.sourceUrl)
 }
 watch(showThinking, (visible) => {
   stopThinkingRotation()
@@ -229,12 +270,12 @@ onUnmounted(() => { stopThinkingRotation(); stopElapsedTimer() })
     <div ref="stream" class="agent-chat__stream" aria-live="polite">
       <div v-if="!store.visibleMessages.length && !store.busy" class="agent-welcome"><span class="agent-avatar">AI</span><div><p>你好！我是研途助手，你的研发全流程助手。</p><p>我可以根据研发需求推荐有权限访问的平台 Skill，基于你有权限查看的飞书云文档回答公司内部业务问题，也可以结合已有知识回答研发基础问题。</p><p class="agent-context-reminder">我不会编造答案；公司资料会标明文档来源，无法确认的内容会明确说明。</p><p v-if="!store.platform || !store.osType" class="agent-context-reminder">如需按运行环境筛选 Skill，可在上方选择平台和操作系统，也可以在问题中说明，例如“推荐 OpenCode + Windows 的测试 Skill”。</p><div class="agent-prompts"><t-button size="small" variant="outline" @click="store.send('推荐后端编码阶段可用的 Skill')">推荐后端编码 Skill</t-button><t-button size="small" variant="outline" @click="store.send('帮我找支持 pytest 的测试 Skill')">查找 pytest Skill</t-button></div></div></div>
       <template v-for="message in store.visibleMessages" :key="`${message.sequence}-${message.status}`">
-        <div class="agent-message" :class="`is-${message.role.toLowerCase()}`"><span v-if="message.role === 'ASSISTANT'" class="agent-avatar">AI</span><div v-if="message.role === 'ASSISTANT' && message.content" class="agent-message__bubble markdown-body" v-html="renderAgentMarkdown(message.content)" @click="handleAnswerClick"></div><div v-else-if="message.role === 'USER'" class="agent-message__bubble">{{ message.content }}</div></div>
+        <div class="agent-message" :class="`is-${message.role.toLowerCase()}`"><span v-if="message.role === 'ASSISTANT'" class="agent-avatar">AI</span><div v-if="message.role === 'ASSISTANT' && message.content" class="agent-message__bubble markdown-body" v-html="renderAgentMarkdown(message.content)" @click="handleAnswerClick($event, message)"></div><div v-else-if="message.role === 'USER'" class="agent-message__bubble">{{ message.content }}</div></div>
         <section v-if="message.role === 'ASSISTANT' && wikiDocuments(message.sequence).length" class="agent-wiki-downloads" aria-label="引用的 Wiki 文档">
           <div class="agent-wiki-downloads__heading"><strong>引用的 Wiki 文档</strong><div><t-button size="small" variant="text" @click="selectAllWiki(message.sequence)">全选</t-button><t-button size="small" variant="outline" :disabled="!selectedWikiIds(message.sequence).length || downloadingWiki" :loading="downloadingWiki" @click="downloadSelectedWiki(message)">一键下载（{{ selectedWikiIds(message.sequence).length }}）</t-button></div></div>
           <div v-for="wiki in wikiDocuments(message.sequence)" :key="wiki.key" class="agent-wiki-downloads__item">
             <label><input type="checkbox" :checked="selectedWikiIds(message.sequence).includes(wiki.key)" @change="toggleWiki(message.sequence, wiki.key)"><span>{{ wiki.title }}</span></label>
-            <div><a v-if="wiki.sourceUrl" :href="wiki.sourceUrl" target="_blank" rel="noopener noreferrer">查看原文</a><button type="button" :disabled="downloadingWiki" @click="downloadWikiRow(wiki)">下载</button></div>
+            <div><a v-if="wiki.sourceUrl" :href="wiki.sourceUrl" target="_blank" rel="noopener noreferrer" @click="openWikiRow($event, wiki, message)">查看原文</a><button type="button" :disabled="downloadingWiki" @click="downloadWikiRow(wiki)">下载</button></div>
           </div>
         </section>
         <section v-if="message.role === 'ASSISTANT' && asdmTools(message.sequence).length" class="agent-wiki-downloads" aria-label="ASDM 工具包下载">

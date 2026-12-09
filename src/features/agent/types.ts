@@ -24,6 +24,7 @@ export interface AgentSessionSummary {
 
 export interface AgentResourceItem {
   itemId: string
+  assetId?: number
   type: 'SKILL' | 'DOCUMENT' | 'ASDM-TOOL' | 'RULES' | 'CONTEXT'
   title: string
   purpose: 'RESOURCE' | 'REFERENCE'
@@ -68,6 +69,7 @@ export interface RecommendationItem {
   platform?: string | null
   osType?: string | null
   detailPath?: string | null
+  resourceAccessPath?: string
 }
 
 export interface AgentRecommendation {

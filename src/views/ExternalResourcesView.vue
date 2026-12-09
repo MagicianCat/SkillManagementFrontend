@@ -7,11 +7,11 @@ import { renderMarkdown } from '../utils/markdown'
 import { useAuthStore } from '../stores/auth'
 import {
   downloadExternalZip, getAsdmToolStatus, getExternalAutoJob, getExternalDocument, getExternalImportJob,
-  getRoleUpdateBatch, listAsdmCommands, listExternalDocuments, listExternalImports,
-  listExternalResources, listExternalRoles, listExternalVersions, listRoleUpdateBatches,
-  refreshAsdmToolLink, republishExternalSkill, retryExternalAutoJob,
+  getExternalSnapshot, getRoleUpdateBatch, listAsdmCommands, listExternalDocuments, listExternalImports,
+  listExternalResources, listExternalRoles, listExternalSnapshots, listExternalVersions, listRoleUpdateBatches,
+  reconcileExternalResource, refreshAsdmToolLink, republishExternalSkill, retryExternalAutoJob,
   type AsdmCommand, type AsdmToolStatus, type DocumentEntry, type ExternalAutoJob, type ExternalImport,
-  type ExternalImportJob, type ExternalResource, type ExternalResourceType, type ExternalRole,
+  type ExternalResourceSnapshot, type ExternalSnapshotItem, type ExternalImportJob, type ExternalResource, type ExternalResourceType, type ExternalRole,
   type ExternalVersion, type RoleUpdateBatch, type RoleUpdateBatchDetail,
 } from '../api/external-resources.api'
 
@@ -27,6 +27,16 @@ const selected = ref<ExternalResource | null>(null)
 const roleId = ref<number>()
 const versionId = ref<number>()
 const type = ref('')
+const associationStatus = ref('')
+const availabilityStatus = ref('')
+const showSnapshots = ref(false)
+const snapshots = ref<ExternalResourceSnapshot[]>([])
+const snapshotItems = ref<ExternalSnapshotItem[]>([])
+const activeSnapshotId = ref<number>()
+const snapshotStates: Record<string, string> = {
+  RECEIVING: '接收中', APPLIED: '已应用', PARTIAL_FAILED: '接收失败，保留旧关联',
+  SUPERSEDED: '已被更新的快照取代', INTERRUPTED: '接收中断',
+}
 const keyword = ref('')
 const page = ref(0)
 const error = ref('')
@@ -82,7 +92,8 @@ let versionRequest = 0
 let timer: ReturnType<typeof setInterval> | undefined
 async function loadResources() {
   const request = ++listRequest
-  const items = roleId.value ? await listExternalResources(roleId.value, type.value || undefined, keyword.value || undefined, page.value) : []
+  const items = roleId.value ? await listExternalResources(roleId.value, type.value || undefined, keyword.value || undefined, page.value, 50,
+    associationStatus.value || undefined, availabilityStatus.value || undefined) : []
   if (request !== listRequest) return
   resources.value = items
   if (selected.value) selected.value = items.find((item) => item.id === selected.value?.id) ?? selected.value
@@ -184,6 +195,20 @@ async function loadAsdmCommands() {
     asdmCommandsLoaded.value = true
   })
 }
+async function reconcileResource(republishDocument = false) {
+  const id = selected.value?.id
+  if (!id || busy.value) return
+  busy.value = true
+  try {
+    await report(async () => {
+      await reconcileExternalResource(id, republishDocument)
+      await loadResources()
+      await MessagePlugin.success(republishDocument ? '已提交 Wiki 关联重发布' : '已重算可用状态并请求刷新索引')
+    })
+  } finally {
+    busy.value = false
+  }
+}
 async function republishSkill() {
   const id = versionId.value
   const resource = selected.value
@@ -207,6 +232,29 @@ async function retry() {
   busy.value = true
   try { await report(async () => { job.value = await retryExternalAutoJob(id); await loadResources() }) }
   finally { busy.value = false }
+}
+async function loadSnapshots() {
+  const id = roleId.value
+  activeSnapshotId.value = undefined
+  snapshotItems.value = []
+  snapshots.value = []
+  if (!id) return
+  await report(async () => {
+    const rows = await listExternalSnapshots(id)
+    if (roleId.value === id) snapshots.value = rows
+  })
+}
+async function toggleSnapshots() {
+  showSnapshots.value = !showSnapshots.value
+  if (showSnapshots.value) await loadSnapshots()
+}
+async function openSnapshot(id: number) {
+  activeSnapshotId.value = id
+  snapshotItems.value = []
+  await report(async () => {
+    const detail = await getExternalSnapshot(id)
+    if (activeSnapshotId.value === id) snapshotItems.value = detail.items
+  })
 }
 async function toggleBatches() {
   showBatches.value = !showBatches.value
@@ -245,9 +293,10 @@ watch(roleId, () => {
   selected.value = null
   job.value = undefined
   if (showBatches.value) void report(async () => { batches.value = await listRoleUpdateBatches(roleId.value) })
+  if (showSnapshots.value) void loadSnapshots()
   void search()
 })
-watch(type, () => { void search() })
+watch([type, associationStatus, availabilityStatus], () => { void search() })
 watch(() => [route.query.batchId,route.query.jobId], () => { void syncQuery() })
 onMounted(() => {
   void load()
@@ -266,9 +315,25 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   <main class="external-page">
     <header>
       <h1>外部资源接入</h1>
-      <div class="actions"><t-button size="small" variant="outline" @click="toggleBatches">{{ showBatches ? '收起更新批次' : '查看更新批次' }}</t-button><t-button size="small" variant="outline" @click="load(); syncQuery()">刷新</t-button></div>
+      <div class="actions"><t-button size="small" variant="outline" @click="toggleSnapshots">{{ showSnapshots ? '收起快照历史' : '查看快照历史' }}</t-button><t-button size="small" variant="outline" @click="toggleBatches">{{ showBatches ? '收起更新批次' : '查看更新批次' }}</t-button><t-button size="small" variant="outline" @click="load(); syncQuery()">刷新</t-button></div>
     </header>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <section v-if="showSnapshots" class="panel">
+      <h2>角色资源快照</h2>
+      <p v-if="!snapshots.length">当前角色暂无快照</p>
+      <div v-for="snapshot in snapshots" :key="snapshot.id">
+        <button type="button" class="row" :aria-pressed="activeSnapshotId === snapshot.id" @click="openSnapshot(snapshot.id)">
+          #{{ snapshot.generation }} · {{ snapshotStates[snapshot.status] || snapshot.status }} · {{ snapshot.started_at }}
+          <small>接收 {{ snapshot.success_count }}/{{ snapshot.expected_count }} · 新增 {{ snapshot.added_count }} · 恢复 {{ snapshot.reactivated_count }} · 下架 {{ snapshot.inactivated_count }}</small>
+        </button>
+        <div v-if="activeSnapshotId === snapshot.id">
+          <p>请求 ID {{ snapshot.request_id }}</p>
+          <p v-for="item in snapshotItems" :key="item.ordinal">
+            {{ item.external_resource_id || '资源' }} · {{ statusText(item.receive_status) }} {{ item.error_message || '' }}
+          </p>
+        </div>
+      </div>
+    </section>
     <section v-if="showBatches" class="panel">
       <h2>更新批次</h2>
       <button v-for="row in batches" :key="row.id" class="row" @click="openBatch(row.id)">{{ row.role_name }} · {{ row.opened_at }} · {{ statusText(row.status) }}</button>
@@ -306,9 +371,13 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <section class="panel resource-panel">
         <h2>资源</h2>
         <div class="actions"><t-input v-model="keyword" class="search-input" size="small" aria-label="搜索名称或外部 ID" placeholder="搜索名称或外部 ID" @enter="search" /><select v-model="type" aria-label="资源类型"><option value="">全部类型</option><option v-for="(label, key) in typeLabels" :key="key" :value="key">{{ label }}</option></select><t-button size="small" theme="primary" @click="search">搜索</t-button></div>
+        <div class="actions">
+          <select v-model="associationStatus" aria-label="角色关联状态"><option value="">全部角色关联</option><option value="ACTIVE">已关联</option><option value="INACTIVE">已下架</option></select>
+          <select v-model="availabilityStatus" aria-label="全平台可用状态"><option value="">全部可用状态</option><option value="ACTIVE">全平台可用</option><option value="INACTIVE">全平台下架</option></select>
+        </div>
         <button v-for="item in resources" :key="item.id" type="button" class="row" :aria-pressed="selected?.id === item.id" :class="{ active: selected?.id === item.id }" @click="selectResource(item)">
           <span class="resource-heading"><strong>{{ item.name }}</strong><t-tag size="small" variant="light">{{ typeLabels[item.resourceType] }}</t-tag></span>
-          <small>版本 {{ item.externalVersion || '未标记' }} · {{ statusText(item.autoPublishStatus) }}</small>
+          <small>版本 {{ item.externalVersion || '未标记' }} · {{ statusText(item.autoPublishStatus) }} · {{ item.associationStatus === 'INACTIVE' ? '角色已下架' : '已关联角色' }} · {{ item.availabilityStatus === 'INACTIVE' ? '全平台下架' : '全平台可用' }}</small>
         </button>
         <p v-if="!resources.length">当前角色暂无资源</p>
         <div class="actions"><t-button size="small" variant="outline" :disabled="page === 0" @click="movePage(-1)">上一页</t-button><span>第 {{ page + 1 }} 页</span><t-button size="small" variant="outline" :disabled="resources.length < 50" @click="movePage(1)">下一页</t-button></div>
@@ -316,10 +385,13 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <section class="panel detail-panel">
         <template v-if="selected">
           <h2>{{ selected.name }}</h2>
+          <small v-if="selected.inactiveAt">角色下架时间 {{ selected.inactiveAt }}</small>
           <p v-if="selected.description">{{ selected.description }}</p>
           <div class="actions">
             <label>原始版本 <select v-model.number="versionId" @change="versionId && selectVersion(versionId)"><option v-for="entry in versions" :key="entry.id" :value="entry.id">{{ typeLabels[entry.resourceType] }} · {{ entry.externalVersion || '无版本号' }} · {{ entry.receivedAt }}</option></select></label>
             <t-button size="small" variant="outline" :disabled="!versionId" @click="download">下载原始 ZIP</t-button>
+            <t-button v-if="auth.user?.roles?.includes('ADMIN')" size="small" variant="outline" :disabled="busy" @click="reconcileResource()">重算可用状态</t-button>
+            <t-button v-if="auth.user?.roles?.includes('ADMIN') && selected.resourceType === 'DOCUMENT' && selected.availabilityStatus === 'ACTIVE'" size="small" variant="outline" :disabled="busy" @click="reconcileResource(true)">重发 Wiki 关联</t-button>
             <t-button v-if="canRepublishSkill" size="small" theme="primary" :disabled="busy || ['PENDING', 'RUNNING', 'RETRY_WAIT'].includes(selected.autoPublishStatus)" @click="republishSkill">手动重推 Skill</t-button>
           </div>
           <template v-if="versionType === 'DOCUMENT'">
